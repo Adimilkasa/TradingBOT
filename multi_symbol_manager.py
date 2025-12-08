@@ -238,26 +238,49 @@ class MultiSymbolManager:
     
     def get_current_candle_color(self, symbol: str, timeframe: str = "1h") -> Optional[str]:
         """
-        Pobiera kolor ostatniej zamkniętej świecy.
+        Pobiera kolor ostatniej zamkniętej świecy HEIKIN-ASHI.
         Returns: "green" lub "red" lub None przy błędzie
         """
         try:
-            # Pobierz 2 ostatnie świece (ostatnia = zamknięta)
-            ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=2)
+            # Pobierz więcej świec dla konwersji HA (potrzebujemy historii)
+            ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=50)
             if len(ohlcv) < 2:
                 return None
             
-            # Przedostatnia świeca = ostatnia zamknięta
-            candle = ohlcv[-2]
-            open_price = candle[1]
-            close_price = candle[4]
+            # Konwertuj na format dla strategii
+            candles_data = []
+            for c in ohlcv:
+                candles_data.append({
+                    'timestamp': c[0],
+                    'open': c[1],
+                    'high': c[2],
+                    'low': c[3],
+                    'close': c[4],
+                    'volume': c[5]
+                })
             
-            color = "green" if close_price >= open_price else "red"
-            logger.debug(f"[{symbol}] Last closed candle: {color} (O:{open_price} C:{close_price})")
+            # Użyj strategii do konwersji na Heikin-Ashi
+            strategy = self.strategies.get(symbol)
+            if not strategy:
+                logger.error(f"No strategy found for {symbol}")
+                return None
+            
+            # Konwertuj na HA
+            ha_candles = strategy._convert_to_heikin_ashi(candles_data)
+            if len(ha_candles) < 2:
+                return None
+            
+            # Przedostatnia HA świeca = ostatnia zamknięta
+            ha_candle = ha_candles[-2]
+            ha_open = ha_candle['open']
+            ha_close = ha_candle['close']
+            
+            color = "green" if ha_close >= ha_open else "red"
+            logger.debug(f"[{symbol}] Last closed HA candle: {color} (HA_O:{ha_open:.6f} HA_C:{ha_close:.6f})")
             return color
             
         except Exception as e:
-            logger.error(f"Failed to get candle color for {symbol}: {e}")
+            logger.error(f"Failed to get HA candle color for {symbol}: {e}")
             return None
     
     def update_all_candle_colors(self):
