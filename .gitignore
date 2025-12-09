@@ -1,0 +1,28 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+
+# Environment / credentials
+.env
+.env.*
+
+# Logs and temp
+logs/
+*.log
+*.tmp
+
+# OS / editor cruft
+.DS_Store
+desktop.ini
+Thumbs.db
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# VS Code
+.vscode/
