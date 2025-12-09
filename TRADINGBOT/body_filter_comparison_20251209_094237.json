@@ -1,0 +1,46 @@
+[
+  {
+    "script": "backtest_sol_no_filter.py",
+    "trades": 0,
+    "signals_accepted": 0,
+    "win_rate": 0,
+    "profit_factor": 0,
+    "final_equity": 1000,
+    "net_pnl": 0,
+    "net_pnl_pct": 0.0,
+    "description": "BEZ FILTRA (baseline)"
+  },
+  {
+    "script": "backtest_sol_body20.py",
+    "trades": 1,
+    "signals_accepted": 0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "final_equity": 950.0,
+    "net_pnl": -50.0,
+    "net_pnl_pct": -5.0,
+    "description": "Korpus >= 20%"
+  },
+  {
+    "script": "backtest_sol_body25.py",
+    "trades": 1,
+    "signals_accepted": 0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "final_equity": 950.0,
+    "net_pnl": -50.0,
+    "net_pnl_pct": -5.0,
+    "description": "Korpus >= 25%"
+  },
+  {
+    "script": "backtest_sol_body30.py",
+    "trades": 1,
+    "signals_accepted": 0,
+    "win_rate": 0.0,
+    "profit_factor": 0.0,
+    "final_equity": 950.0,
+    "net_pnl": -50.0,
+    "net_pnl_pct": -5.0,
+    "description": "Korpus >= 30%"
+  }
+]

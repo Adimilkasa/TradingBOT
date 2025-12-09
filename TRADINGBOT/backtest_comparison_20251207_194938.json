@@ -1,0 +1,56 @@
+{
+  "timestamp": "20251207_194938",
+  "config": {
+    "symbol": "BTCUSDT",
+    "timeframe": "15m",
+    "days": 30,
+    "trailing_pct": 0.5,
+    "risk_pct": 1.0
+  },
+  "results": [
+    {
+      "mode": "current",
+      "name": "CURRENT (3-fazowy)",
+      "elapsed": 4.830319166183472,
+      "output": "\n======================================================================\nSTRATEGIA KAMELEON - WYNIKI BACKTESTINGU\n======================================================================\nSymbol: BTCUSDT\nTimeframe: 15m\nPeriod: 30 days\nStrategy: Heikin-Ashi + EMA50 + Breakout + Trailing Stop\nTrailing Mode: CURRENT\n\nStarting Equity: $1000.00\nFinal Equity: $1064.35\nNet P&L: $+64.35 (+6.43%)\n\nTotal Candles: 1000 (15m)\nSignals Generated: 74\nTrades Executed: 74 (after breakout activation)\nSignal to Trade Ratio: 100.0%\nWins: 28 | Losses: 46 | Timeouts: 0\nWin Rate: 37.8%\nProfit Factor: 1.77\n\nGross Profit: $147.74\nGross Loss: $83.40\nAvg Win: $5.28\nAvg Loss: $1.81\nAvg Bars Held: 5.4 (15m candles)\nAvg API Calls: 0.0 per trade\n\nMax Drawdown: $17.25 (1.72%)\n\nTrend Distribution:\n  DOWNTREND: 45\n  UPTREND: 29\n\nExit Reasons:\n  sl_hit: 29\n  trailing_stop: 44\n\n======================================================================\n\n",
+      "pnl_pct": 6.43,
+      "total_trades": 74,
+      "win_rate": 37.8,
+      "profit_factor": 1.77,
+      "avg_api_calls": 0.0
+    },
+    {
+      "mode": "immediate",
+      "name": "IMMEDIATE (Twoja wersja)",
+      "elapsed": 4.551412343978882,
+      "output": "\n======================================================================\nSTRATEGIA KAMELEON - WYNIKI BACKTESTINGU\n======================================================================\nSymbol: BTCUSDT\nTimeframe: 15m\nPeriod: 30 days\nStrategy: Heikin-Ashi + EMA50 + Breakout + Trailing Stop\nTrailing Mode: IMMEDIATE\n\nStarting Equity: $1000.00\nFinal Equity: $1064.35\nNet P&L: $+64.35 (+6.43%)\n\nTotal Candles: 1000 (15m)\nSignals Generated: 74\nTrades Executed: 74 (after breakout activation)\nSignal to Trade Ratio: 100.0%\nWins: 28 | Losses: 46 | Timeouts: 0\nWin Rate: 37.8%\nProfit Factor: 1.77\n\nGross Profit: $147.74\nGross Loss: $83.40\nAvg Win: $5.28\nAvg Loss: $1.81\nAvg Bars Held: 5.4 (15m candles)\nAvg API Calls: 1.5 per trade\n\nMax Drawdown: $17.25 (1.72%)\n\nTrend Distribution:\n  DOWNTREND: 45\n  UPTREND: 29\n\nExit Reasons:\n  sl_hit: 29\n  trailing_stop: 44\n\n======================================================================\n\n",
+      "pnl_pct": 6.43,
+      "total_trades": 74,
+      "win_rate": 37.8,
+      "profit_factor": 1.77,
+      "avg_api_calls": 1.5
+    },
+    {
+      "mode": "adaptive",
+      "name": "ADAPTIVE (Rekomendowany)",
+      "elapsed": 4.501432180404663,
+      "output": "\n======================================================================\nSTRATEGIA KAMELEON - WYNIKI BACKTESTINGU\n======================================================================\nSymbol: BTCUSDT\nTimeframe: 15m\nPeriod: 30 days\nStrategy: Heikin-Ashi + EMA50 + Breakout + Trailing Stop\nTrailing Mode: ADAPTIVE\n\nStarting Equity: $1000.00\nFinal Equity: $1075.52\nNet P&L: $+75.52 (+7.55%)\n\nTotal Candles: 1000 (15m)\nSignals Generated: 51\nTrades Executed: 51 (after breakout activation)\nSignal to Trade Ratio: 100.0%\nWins: 21 | Losses: 30 | Timeouts: 0\nWin Rate: 41.2%\nProfit Factor: 1.96\n\nGross Profit: $153.95\nGross Loss: $78.43\nAvg Win: $7.33\nAvg Loss: $2.61\nAvg Bars Held: 11.2 (15m candles)\nAvg API Calls: 1.4 per trade\n\nMax Drawdown: $22.27 (2.23%)\n\nTrend Distribution:\n  DOWNTREND: 37\n  UPTREND: 14\n\nExit Reasons:\n  sl_hit: 28\n  trailing_stop: 22\n\n======================================================================\n\n",
+      "pnl_pct": 7.55,
+      "total_trades": 51,
+      "win_rate": 41.2,
+      "profit_factor": 1.96,
+      "avg_api_calls": 1.4
+    },
+    {
+      "mode": "immediate_be",
+      "name": "IMMEDIATE_BE",
+      "elapsed": 7.3287835121154785,
+      "output": "\n======================================================================\nSTRATEGIA KAMELEON - WYNIKI BACKTESTINGU\n======================================================================\nSymbol: BTCUSDT\nTimeframe: 15m\nPeriod: 30 days\nStrategy: Heikin-Ashi + EMA50 + Breakout + Trailing Stop\nTrailing Mode: IMMEDIATE_BE\n\nStarting Equity: $1000.00\nFinal Equity: $1041.41\nNet P&L: $+41.41 (+4.14%)\n\nTotal Candles: 1000 (15m)\nSignals Generated: 84\nTrades Executed: 84 (after breakout activation)\nSignal to Trade Ratio: 100.0%\nWins: 27 | Losses: 57 | Timeouts: 0\nWin Rate: 32.1%\nProfit Factor: 1.47\n\nGross Profit: $130.27\nGross Loss: $88.86\nAvg Win: $4.82\nAvg Loss: $1.56\nAvg Bars Held: 4.4 (15m candles)\nAvg API Calls: 1.2 per trade\n\nMax Drawdown: $20.09 (2.01%)\n\nTrend Distribution:\n  DOWNTREND: 52\n  UPTREND: 32\n\nExit Reasons:\n  sl_hit: 38\n  trailing_stop: 45\n\n======================================================================\n\n",
+      "pnl_pct": 4.14,
+      "total_trades": 84,
+      "win_rate": 32.1,
+      "profit_factor": 1.47,
+      "avg_api_calls": 1.2
+    }
+  ]
+}

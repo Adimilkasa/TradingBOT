@@ -1,0 +1,28 @@
+{
+  "stats": {
+    "start_date": "2025-11-07",
+    "end_date": "2025-12-07",
+    "total_candles": 60,
+    "total_trades": 0,
+    "wins": 0,
+    "losses": 0,
+    "timeouts": 0,
+    "win_rate": 0,
+    "profit_factor": 0,
+    "gross_profit": 0,
+    "gross_loss": 0,
+    "net_pnl": 0.0,
+    "net_pnl_percent": 0.0,
+    "max_drawdown": 0,
+    "max_drawdown_percent": 0.0,
+    "avg_win": 0,
+    "avg_loss": 0,
+    "avg_bars_held": 0,
+    "patterns_detected": {},
+    "trend_distribution": {},
+    "equity_curve": [
+      1000.0
+    ]
+  },
+  "trades": []
+}

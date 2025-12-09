@@ -1,0 +1,27 @@
+{
+  "symbol": "BTC/USDT",
+  "timestamp": "2025-12-06T10:04:51.464848+00:00",
+  "screenshot_file": "btc_daily.png",
+  "brief": {
+    "timeframe": "daily",
+    "bias": "BEARISH",
+    "confidence": 0.8,
+    "trend": "downtrend",
+    "structure": "LH-LL confirmed",
+    "key_levels": {
+      "resistance": [
+        91000,
+        95000
+      ],
+      "support": [
+        86000,
+        83000
+      ]
+    },
+    "patterns_detected": [
+      "descending_triangle"
+    ],
+    "momentum": "weakening",
+    "summary": "The BTC/USDT chart shows a confirmed downtrend with lower highs and lower lows. Key resistance levels are at 91000 and 95000, while support is found at 86000 and 83000. A descending triangle pattern is visible, indicating potential further downside. Momentum appears to be weakening, suggesting caution for bullish positions."
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "symbol": "BTC/USDT",
+  "timestamp": "2025-12-06T12:05:58.659655+00:00",
+  "screenshot_file": "BTC 15min 2.png",
+  "daily_brief_used": {
+    "timeframe": "daily",
+    "bias": "BEARISH",
+    "confidence": 0.8,
+    "trend": "downtrend",
+    "structure": "LH-LL confirmed",
+    "key_levels": {
+      "resistance": [
+        91000,
+        95000
+      ],
+      "support": [
+        86000,
+        83000
+      ]
+    },
+    "patterns_detected": [
+      "descending_triangle"
+    ],
+    "momentum": "weakening",
+    "summary": "The BTC/USDT chart shows a confirmed downtrend with lower highs and lower lows. Key resistance levels are at 91000 and 95000, while support is found at 86000 and 83000. A descending triangle pattern is visible, indicating potential further downside. Momentum appears to be weakening, suggesting caution for bullish positions."
+  },
+  "brief": {
+    "timeframe": "15m",
+    "bias": "BEARISH",
+    "confidence": 0.7,
+    "alignment_with_daily": "aligned",
+    "local_trend": "mini_downtrend",
+    "price_action": "bearish_pressure",
+    "entry_setup": {
+      "type": "rejection",
+      "direction": "SHORT",
+      "trigger_zone": [
+        89500,
+        90000
+      ],
+      "invalidation": 90200
+    },
+    "immediate_levels": {
+      "resistance": 90000,
+      "support": 89000
+    },
+    "summary": "The 15m chart shows a mini downtrend with bearish pressure, aligning with the daily bearish bias. Look for potential short entries on rejection between 89500 and 90000, with invalidation above 90200."
+  }
+}
