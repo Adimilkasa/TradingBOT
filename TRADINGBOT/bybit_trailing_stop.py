@@ -68,7 +68,11 @@ def set_bybit_trailing_stop(
         response = exchange.private_post_v5_position_trading_stop(params)
         
         # Sprawdzenie odpowiedzi
-        if response.get('retCode') == 0:
+        # retCode = 0 lub retMsg = "OK" = sukces
+        ret_code = response.get('retCode')
+        ret_msg = response.get('retMsg', '')
+        
+        if ret_code == 0 or ret_msg.upper() == 'OK':
             logger.info(
                 f"✅ [bybit_trailing] Trailing stop set successfully: "
                 f"{bybit_symbol} → {trailing_stop_pct}% trailing"
@@ -81,11 +85,9 @@ def set_bybit_trailing_stop(
             )
             return True
         else:
-            error_msg = response.get('retMsg', 'Unknown error')
-            error_code = response.get('retCode', 'N/A')
             logger.error(
                 f"❌ [bybit_trailing] Failed to set trailing stop: "
-                f"[{error_code}] {error_msg}"
+                f"[{ret_code}] {ret_msg}"
             )
             return False
             

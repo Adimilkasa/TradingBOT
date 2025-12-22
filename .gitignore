@@ -16,6 +16,51 @@ logs/
 *.log
 *.tmp
 
+# TradingBot generated artifacts (keep repo clean)
+TRADINGBOT/logs/
+TRADINGBOT/tools/output/
+TRADINGBOT/data_cache/
+TRADINGBOT/strategic_cache/
+TRADINGBOT/.tv_profile/
+TRADINGBOT/.tv_profile*/
+.tv_profile/
+.tv_profile*/
+BACKUP_*/
+
+# Backtest archives / exports
+TRADINGBOT/archive_backtests/
+TRADINGBOT/archive_results/
+TRADINGBOT/archive_*/
+
+# Local archives / experiments
+TRADINGBOT/docs_archive/
+TRADINGBOT/tests_archive/
+
+# Backtest outputs (timestamped exports)
+TRADINGBOT/backtest_*.json
+TRADINGBOT/backtest_*.txt
+TRADINGBOT/backtest_*.out.txt
+TRADINGBOT/backtest_*.err.txt
+
+# Journals / runtime state
+TRADINGBOT/trade_journal*.csv
+TRADINGBOT/price_monitor_prices.csv
+TRADINGBOT/audit_closed_trades.csv
+TRADINGBOT/active_slots.json
+TRADINGBOT/ai_state.json
+TRADINGBOT/ai_tv_screen.json
+TRADINGBOT/ai_pending_entries.json
+TRADINGBOT/ai_response*.json
+
+# Local state / secrets / one-off outputs
+TRADINGBOT/tv_cookies.json
+TRADINGBOT/gatekeeper_state.json
+TRADINGBOT/parameter_test_results_*.json
+TRADINGBOT/optimize_*_*.json
+
+# Runtime artifacts
+TRADINGBOT/.runtime/
+
 # OS / editor cruft
 .DS_Store
 desktop.ini

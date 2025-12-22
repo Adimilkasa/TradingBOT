@@ -5,6 +5,7 @@ to the local `tv_webhook` and prints responses and final metrics.
 """
 import time
 import json
+import os
 
 try:
     import requests
@@ -14,15 +15,17 @@ except Exception:
 WEBHOOK_URL = "http://127.0.0.1:8000/tv-webhook"
 METRICS_URL = "http://127.0.0.1:8000/metrics"
 
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "changeme")
+
 payloads = [
     # invalid symbol -> should increment invalid symbol counter
-    {"symbol": "", "direction": "LONG", "timeframe": "5"},
+    {"symbol": "", "direction": "LONG", "timeframe": "5", "secret": WEBHOOK_SECRET},
     # 1m timeframe -> should be ignored and increment 1m counter
-    {"symbol": "BTC/USDT", "direction": "LONG", "timeframe": "1"},
-    # unsupported symbol (ETH not in SUPPORTED_SYMBOLS set) -> unsupported counter
-    {"symbol": "ETH/USDT", "direction": "LONG", "timeframe": "5"},
+    {"symbol": "BTC/USDT", "direction": "LONG", "timeframe": "1", "secret": WEBHOOK_SECRET},
+    # unsupported symbol -> unsupported counter
+    {"symbol": "XRP/USDT", "direction": "LONG", "timeframe": "5", "secret": WEBHOOK_SECRET},
     # valid symbol -> may trigger stale payload handling depending on candles cache
-    {"symbol": "BTC/USDT", "direction": "LONG", "timeframe": "5"},
+    {"symbol": "BTC/USDT", "direction": "LONG", "timeframe": "5", "secret": WEBHOOK_SECRET},
 ]
 
 def post(payload):
@@ -38,6 +41,9 @@ if __name__ == '__main__':
     for p in payloads:
         post(p)
         time.sleep(1)
+
+    # In async mode the last (valid) request may still be processing.
+    time.sleep(3)
 
     print("\nFetching metrics:")
     try:

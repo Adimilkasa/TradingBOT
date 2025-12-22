@@ -7,16 +7,21 @@ Używa Strategic Brief z Vision API + minimalne dane OHLCV do timing entry.
 import time
 import logging
 from typing import Optional, Dict, Any, List
+import json
+import os
+from pathlib import Path
 
 from logging_config import setup_logging
 setup_logging()
 logger = logging.getLogger("tactical_executor")
 
 from strategic_analyst import get_combined_strategic_context
-from utils.candles import load_or_fetch, ema, rsi
+from utils.candles import load_or_fetch, ema, rsi, atr, volume_spike_analysis, breakout_detection
 from utils.normalization import normalize_symbol
 from account_info import fetch_total_equity_usdt
-from strategy_router import analyze_with_strategy
+
+
+STATE_PATH = Path("ai_state.json")
 
 
 Candle = List[float]
@@ -29,7 +34,10 @@ Candle = List[float]
 def build_tactical_payload(
     symbol: str,
     direction: str,
-    timeframe: str
+    timeframe: str,
+    *,
+    skip_strategic_context: bool = False,
+    skip_bias_filter: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
     Buduje LEKKI payload dla tactical decision.
@@ -43,6 +51,7 @@ def build_tactical_payload(
        - EMA 20/50 na 5m (pullback zones)
        - RSI 14 na 1m (overbought/oversold)
     4. Capital profile (uproszczony)
+    5. Proste cechy pod SL/TP (ATR/regime + breakout/volume)
     
     Brak:
     - Volume spike analysis
@@ -53,31 +62,71 @@ def build_tactical_payload(
     """
     
     symbol_norm = normalize_symbol(symbol)
+    if not symbol_norm:
+        logger.warning(f"Cannot build tactical payload: unsupported/unparsable symbol: {symbol}")
+        return None
     direction = direction.upper()
+
+    # Optional: include latest Bybit prices from price monitor (ai_state.json)
+    live_price_snapshot = None
+    try:
+        if STATE_PATH.exists():
+            state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            pm = state.get("price_monitor")
+            if isinstance(pm, dict):
+                pm_syms = pm.get("symbols") or {}
+                if isinstance(pm_syms, dict):
+                    # Try multiple key forms
+                    candidates = [
+                        symbol_norm,
+                        f"{symbol_norm}:USDT",
+                        symbol_norm.replace("/", "") + ":USDT",  # defensive
+                    ]
+                    for k in candidates:
+                        if k in pm_syms:
+                            live_price_snapshot = {
+                                "timestamp_utc": pm.get("timestamp_utc"),
+                                "symbol_key": k,
+                                "data": pm_syms.get(k),
+                            }
+                            break
+    except Exception as e:
+        logger.debug(f"Could not load price_monitor snapshot: {e}")
     
     # 1. STRATEGIC CONTEXT (Vision)
-    strategic_context = get_combined_strategic_context(symbol)  # Use original symbol (BTC/USDT)
-    
-    if not strategic_context:
+    # When running in collage-driven mode, we may skip per-symbol Vision briefs entirely.
+    strategic_context: Dict[str, Any] = {}
+    if not skip_strategic_context:
+        # Use the same tactical timeframe as the payload (e.g. 5m vs 15m) to avoid mixing contexts.
+        strategic_context = get_combined_strategic_context(symbol, tactical_timeframe=timeframe) or {}  # Use original symbol (BTC/USDT)
+
+    if (not skip_strategic_context) and (not strategic_context):
         logger.warning(f"Cannot build tactical payload: missing strategic context for {symbol_norm}")
         logger.warning("Please ensure screenshots are available and analyzed.")
         return None
-    
+
     # 2. PRE-FILTER: Sprawdź zgodność sygnału z bias
-    tactical_bias = strategic_context["tactical_perspective"].get("bias", "NEUTRAL")
+    tactical_bias = (strategic_context.get("tactical_perspective", {}) or {}).get("bias", "NEUTRAL")
+
+    # When enabled, let the AI evaluate both directions even if they disagree with the current bias.
+    # This is useful for DRY-RUN exploration and for explicit user choice.
+    allow_both_directions = str(os.getenv("AI_ALLOW_BOTH_DIRECTIONS", "0")).strip() in {"1", "true", "True", "YES", "yes"}
     
-    if direction == "LONG" and tactical_bias == "BEARISH":
-        logger.info(f"Signal LONG rejected: tactical bias is BEARISH")
-        return None
-    
-    if direction == "SHORT" and tactical_bias == "BULLISH":
-        logger.info(f"Signal SHORT rejected: tactical bias is BULLISH")
-        return None
+    if not skip_bias_filter:
+        if (not allow_both_directions) and direction == "LONG" and tactical_bias == "BEARISH":
+            logger.info(f"Signal LONG rejected: tactical bias is BEARISH")
+            return None
+
+        if (not allow_both_directions) and direction == "SHORT" and tactical_bias == "BULLISH":
+            logger.info(f"Signal SHORT rejected: tactical bias is BULLISH")
+            return None
     
     # 3. MINIMAL OHLCV DATA
     try:
-        candles_1m = load_or_fetch(symbol_norm, "1m", ignore_ttl=True)[-30:]  # 30 min
-        candles_5m = load_or_fetch(symbol_norm, "5m", ignore_ttl=True)[-12:]  # 1h
+        candles_1m_all = load_or_fetch(symbol_norm, "1m", ignore_ttl=True) or []
+        candles_5m_all = load_or_fetch(symbol_norm, "5m", ignore_ttl=True) or []
+        candles_1m = candles_1m_all[-30:]  # 30 min
+        candles_5m = candles_5m_all[-12:]  # 1h
     except Exception as e:
         logger.error(f"Failed to load candles: {e}")
         return None
@@ -89,58 +138,101 @@ def build_tactical_payload(
     # 4. SIMPLE INDICATORS
     closes_1m = [c[4] for c in candles_1m]
     closes_5m = [c[4] for c in candles_5m]
+    closes_5m_all = [c[4] for c in candles_5m_all]
     
     last_price = closes_1m[-1]
     
+    ema20_5m = ema(closes_5m_all, 20, symbol=symbol_norm, timeframe="5m")
+    ema50_5m = ema(closes_5m_all, 50, symbol=symbol_norm, timeframe="5m")
+    # Kameleon "EMA50" in code uses period=90 (historical reason); we expose it as ema90_5m.
+    ema90_5m = ema(closes_5m_all, 90, symbol=symbol_norm, timeframe="5m")
+    rsi14_1m = rsi(closes_1m, 14, symbol=symbol_norm, timeframe="1m")
+
+    # Slope approximation: compare EMA now vs EMA ~1h ago (12 candles back)
+    ema50_prev = None
+    if len(closes_5m_all) >= 50 + 12:
+        ema50_prev = ema(closes_5m_all[:-12], 50, symbol=symbol_norm, timeframe="5m").get("value")
+
+    ema50_now = ema50_5m.get("value")
+    ema50_slope_pct = None
+    if ema50_now is not None and ema50_prev is not None and float(ema50_prev) != 0.0:
+        ema50_slope_pct = (float(ema50_now) - float(ema50_prev)) / float(ema50_prev) * 100.0
+
+    price_vs_ema50_pct = None
+    if ema50_now is not None and float(ema50_now) != 0.0:
+        price_vs_ema50_pct = (float(last_price) - float(ema50_now)) / float(ema50_now) * 100.0
+
     indicators = {
-        "last_close": last_price,
-        "ema20_5m": ema(closes_5m, 20) if len(closes_5m) >= 20 else None,
-        "ema50_5m": ema(closes_5m, 50) if len(closes_5m) >= 50 else None,
-        "rsi14_1m": rsi(closes_1m, 14) if len(closes_1m) >= 14 else None,
+        "last_close": float(last_price),
+        "ema20_5m": ema20_5m.get("value"),
+        "ema50_5m": ema50_now,
+        "ema90_5m": ema90_5m.get("value"),
+        "ema50_slope_pct_5m": ema50_slope_pct,
+        "price_vs_ema50_pct_5m": price_vs_ema50_pct,
+        "rsi14_1m": rsi14_1m.get("value"),
     }
-    
-    # 4b. STRATEGY ANALYSIS (timeframe-specific)
-    # Load additional data for strategy (D1 for 4h C-E-S-T, etc.)
-    strategy_candles = {
-        "1m": candles_1m,
-        "5m": candles_5m,
+
+    indicator_quality = {
+        "ema20_5m": {"confidence": ema20_5m.get("confidence"), "valid": ema20_5m.get("valid")},
+        "ema50_5m": {"confidence": ema50_5m.get("confidence"), "valid": ema50_5m.get("valid")},
+        "ema90_5m": {"confidence": ema90_5m.get("confidence"), "valid": ema90_5m.get("valid")},
+        "rsi14_1m": {"confidence": rsi14_1m.get("confidence"), "valid": rsi14_1m.get("valid")},
     }
-    
-    # For 4h strategy, load D1 candles for trend analysis
-    if timeframe == "4h":
-        try:
-            candles_1d = load_or_fetch(symbol_norm, "1d", ignore_ttl=True)[-60:]  # 60 days
-            candles_4h = load_or_fetch(symbol_norm, "4h", ignore_ttl=True)[-30:]  # 5 days
-            strategy_candles["1d"] = [[c[0], c[1], c[2], c[3], c[4], c[5]] for c in candles_1d]  # Convert to list
-            strategy_candles["4h"] = [[c[0], c[1], c[2], c[3], c[4], c[5]] for c in candles_4h]
-            
-            # Convert to dict format for strategy
-            strategy_candles["1d"] = [{"timestamp": c[0], "open": c[1], "high": c[2], "low": c[3], "close": c[4], "volume": c[5]} for c in strategy_candles["1d"]]
-            strategy_candles["4h"] = [{"timestamp": c[0], "open": c[1], "high": c[2], "low": c[3], "close": c[4], "volume": c[5]} for c in strategy_candles["4h"]]
-        except Exception as e:
-            logger.warning(f"Failed to load D1/4H candles for C-E-S-T: {e}")
-            strategy_candles["1d"] = []
-            strategy_candles["4h"] = []
-    
-    # Run strategy analysis
-    try:
-        strategy_analysis = analyze_with_strategy(
-            timeframe=timeframe,
-            symbol=symbol_norm,
-            direction=direction,
-            candles=strategy_candles,
-            strategic_context=strategic_context
-        )
-        logger.info(f"Strategy analysis: {strategy_analysis.get('reasoning', 'No reasoning')}")
-    except Exception as e:
-        logger.warning(f"Strategy analysis failed: {e}")
-        strategy_analysis = {
-            "should_trade": True,  # Don't block on strategy failure
-            "confidence": 0.5,
-            "reasoning": f"Strategy analysis unavailable: {e}",
-            "filters_passed": [],
-            "filters_failed": []
-        }
+
+    # 4b. RISK/SL-TP FEATURES (minimal, but high-leverage)
+    atr_14_1m = atr(candles_1m_all[-60:], 14) if len(candles_1m_all) >= 16 else None
+    atr_14_5m = atr(candles_5m_all[-120:], 14) if len(candles_5m_all) >= 16 else None
+    atr_pct_5m = (float(atr_14_5m) / float(last_price) * 100.0) if (atr_14_5m and last_price) else None
+
+    vol_1m = volume_spike_analysis(candles_1m_all[-60:], period=20, symbol=symbol_norm, timeframe="1m")
+    vol_5m = volume_spike_analysis(candles_5m_all[-200:], period=20, symbol=symbol_norm, timeframe="5m")
+    brk_5m = breakout_detection(candles_5m_all[-250:], lookback=20, symbol=symbol_norm, timeframe="5m")
+
+    # Simple regime label based on ATR% (helps AI pick tighter SL/TP for scalps)
+    regime = None
+    if atr_pct_5m is not None:
+        if atr_pct_5m < 0.35:
+            regime = "LOW_VOL"
+        elif atr_pct_5m < 0.9:
+            regime = "MID_VOL"
+        else:
+            regime = "HIGH_VOL"
+
+    # Provide explicit system goal + guardrails for AI: several trades/day, TP 1-3%.
+    # AI will output concrete prices, but this guidance anchors it.
+    tp_target_min = 1.0
+    tp_target_max = 3.0
+    # SL preference per user:
+    # - prefer 0.6–1.0% for scalps
+    # - allow up to 1.5% max if needed (gives more trades; still strict-validated in trade_planner)
+    preferred_sl_min = 0.6
+    preferred_sl_target_max = 1.0
+    preferred_sl_hard_max = 1.5
+
+    # Provide an ATR-based suggestion, but keep it inside the hard envelope.
+    atr_based_sl = None
+    if atr_pct_5m is not None:
+        atr_based_sl = max(preferred_sl_min, min(preferred_sl_hard_max, atr_pct_5m * 1.0))
+
+    risk_guidance = {
+        "goal": "several_trades_per_day",
+        "target_tp_pct_range": [tp_target_min, tp_target_max],
+        "preferred_sl_pct_range": [preferred_sl_min, preferred_sl_target_max],
+        "max_sl_pct": preferred_sl_hard_max,
+        "atr_based_sl_pct": round(float(atr_based_sl), 3) if atr_based_sl is not None else None,
+        "kameleon_defaults": {"trailing_stop_pct": 0.5, "risk_pct": 1.0},
+        "regime": regime,
+    }
+
+    features = {
+        "atr_14_1m": atr_14_1m,
+        "atr_14_5m": atr_14_5m,
+        "atr_pct_5m": atr_pct_5m,
+        "volume_1m": vol_1m,
+        "volume_5m": vol_5m,
+        "breakout_5m": brk_5m,
+        "regime": regime,
+    }
     
     # 5. CAPITAL PROFILE (simplified)
     try:
@@ -151,7 +243,7 @@ def build_tactical_payload(
     
     capital_profile = {
         "total_equity": equity,
-        "risk_per_trade_pct": 2.0,  # 2% risk
+        "risk_per_trade_pct": 1.0,  # Kameleon default (safer)
     }
     
     # 6. PAYLOAD
@@ -167,9 +259,6 @@ def build_tactical_payload(
         # KEY: Strategic context z Vision
         "strategic_context": strategic_context,
         
-        # NEW: Strategy-specific analysis (C-E-S-T for 4h, etc.)
-        "strategy_analysis": strategy_analysis,
-        
         # Minimal market data (tylko do timing)
         "candles": {
             "1m": candles_1m,
@@ -177,14 +266,24 @@ def build_tactical_payload(
         },
         
         "indicators": indicators,
+        "indicator_quality": indicator_quality,
+        "features": features,
+        "risk_guidance": risk_guidance,
         "capital_profile": capital_profile,
+        "live_price_snapshot": live_price_snapshot,
     }
     
+    try:
+        daily_bias = (strategic_context.get("daily_perspective", {}) or {}).get("bias")
+    except Exception:
+        daily_bias = None
+
     logger.info(
         f"Tactical payload built | {symbol} {direction} | "
-        f"Daily bias: {strategic_context['daily_perspective']['bias']} | "
+        f"Daily bias: {daily_bias} | "
         f"Tactical bias: {tactical_bias} | "
-        f"Candles: {len(candles_1m)}×1m + {len(candles_5m)}×5m"
+        f"Candles: {len(candles_1m)}×1m + {len(candles_5m)}×5m | "
+        f"strategic={'skipped' if skip_strategic_context else 'included'}"
     )
     
     return payload
@@ -201,10 +300,10 @@ def validate_decision_against_strategic_context(
     """
     Waliduje decyzję AI względem Strategic Context.
     
-    Zasady:
-    - Jeśli daily bias BEARISH + tactical bias BEARISH → SHORT OK, LONG NO
-    - Jeśli confidence tactical < 0.5 → tylko DELAY allowed
-    - Jeśli entry_setup.type == "wait" → tylko DELAY allowed
+    Zasady (GO/NO only):
+    - Jeśli daily/tactical bias BEARISH → preferuj SHORT, blokuj LONG przy GO
+    - Jeśli confidence tactical < 0.5 → blokuj GO
+    - Jeśli entry_setup.type == "wait" → blokuj GO
     """
     
     action = decision.get("decision", "NO").upper()
@@ -219,12 +318,12 @@ def validate_decision_against_strategic_context(
     entry_setup = tactical.get("entry_setup", {})
     setup_type = entry_setup.get("type", "wait")
     
-    # Rule 1: Low confidence → tylko DELAY
+    # Rule 1: Low confidence → block GO
     if tactical_confidence < 0.5 and action == "GO":
         logger.warning(f"Decision GO rejected: tactical confidence too low ({tactical_confidence})")
         return False
     
-    # Rule 2: Entry setup = "wait" → tylko DELAY
+    # Rule 2: Entry setup = "wait" → block GO
     if setup_type == "wait" and action == "GO":
         logger.warning("Decision GO rejected: entry_setup type is 'wait'")
         return False

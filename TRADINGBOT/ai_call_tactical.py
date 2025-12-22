@@ -34,24 +34,11 @@ def call_tactical_ai(payload: dict) -> dict:
     - Używa TACTICAL_SYSTEM_PROMPT (krótszy)
     - max_tokens=250 (output MUSI być krótki)
     - Strict validation reason length
-    - Strategy enhancement (C-E-S-T context for 4h)
+    - Minimalne zależności: AI bazuje na Vision briefs + minimal OHLCV
     """
-    
-    # Enhance prompt with strategy-specific context
-    strategy_enhancement = ""
-    strategy_analysis = payload.get("strategy_analysis", {})
-    
-    if strategy_analysis and strategy_analysis.get("should_trade") is not None:
-        from strategy_router import get_strategy
-        timeframe = payload.get("signal", {}).get("timeframe", "15m")
-        try:
-            strategy = get_strategy(timeframe)
-            strategy_enhancement = strategy.get_ai_prompt_enhancement(strategy_analysis)
-        except Exception as e:
-            logger.warning(f"Failed to get strategy prompt enhancement: {e}")
-    
-    # Build enhanced user content
-    user_content = json.dumps(payload, ensure_ascii=False) + strategy_enhancement
+
+    # User content: strict JSON payload
+    user_content = json.dumps(payload, ensure_ascii=False)
     
     try:
         completion = client.chat.completions.create(
@@ -95,17 +82,36 @@ def call_tactical_ai(payload: dict) -> dict:
             return FALLBACK_DECISION
         
         # Validate decision field
-        dec = decision.get("decision", "").upper()
-        if dec not in {"GO", "NO", "DELAY"}:
-            logger.warning(f"Invalid decision value: {dec}, defaulting to DELAY")
+        dec = str(decision.get("decision", "") or "").upper()
+        if dec == "DELAY":
+            # W tym systemie nie wspieramy DELAY (bez follow-up logiki). Traktujemy to jak NO.
+            decision["decision"] = "NO"
+            decision["reason"] = (str(decision.get("reason") or "").strip() or "Delay treated as NO")
+            dec = "NO"
+
+        if dec not in {"GO", "NO"}:
+            logger.warning(f"Invalid decision value: {dec}, defaulting to NO")
             return FALLBACK_DECISION
         
         # Parse prices (konkretne ceny zamiast procentów)
         entry_price = decision.get("entry_price")
         sl_price = decision.get("sl_price")
         tp_price = decision.get("tp_price")
+        tp1_price = decision.get("tp1_price")
+        tp2_price = decision.get("tp2_price")
+        tp3_price = decision.get("tp3_price")
+        tp1_close_percent = decision.get("tp1_close_percent")
+        sl_after_tp1_price = decision.get("sl_after_tp1_price")
+        tp2_close_percent = decision.get("tp2_close_percent")
+        sl_after_tp2_price = decision.get("sl_after_tp2_price")
+
+        entry_zone = decision.get("entry_zone")
         wait_for_price = decision.get("wait_for_price")
-        entry_type = decision.get("entry_type", "market")
+        entry_type = (decision.get("entry_type") or "market")
+
+        trade_style = decision.get("trade_style")
+        ttl_minutes = decision.get("ttl_minutes")
+        max_chase_pct = decision.get("max_chase_pct")
         
         # Convert to floats if present
         try:
@@ -115,14 +121,60 @@ def call_tactical_ai(payload: dict) -> dict:
                 sl_price = float(sl_price)
             if tp_price is not None:
                 tp_price = float(tp_price)
+            if tp1_price is not None:
+                tp1_price = float(tp1_price)
+            if tp2_price is not None:
+                tp2_price = float(tp2_price)
+            if tp3_price is not None:
+                tp3_price = float(tp3_price)
+            if tp1_close_percent is not None:
+                tp1_close_percent = float(tp1_close_percent)
+            if sl_after_tp1_price is not None:
+                sl_after_tp1_price = float(sl_after_tp1_price)
+            if tp2_close_percent is not None:
+                tp2_close_percent = float(tp2_close_percent)
+            if sl_after_tp2_price is not None:
+                sl_after_tp2_price = float(sl_after_tp2_price)
             if wait_for_price is not None:
                 wait_for_price = float(wait_for_price)
+            if ttl_minutes is not None:
+                ttl_minutes = int(float(ttl_minutes))
+            if max_chase_pct is not None:
+                max_chase_pct = float(max_chase_pct)
         except (TypeError, ValueError) as e:
             logger.warning(f"Failed to parse prices: {e}")
             # Jeśli parsing nie udał się, zwracamy fallback
             if dec == "GO":
                 logger.error("GO decision but invalid prices - rejecting")
                 return FALLBACK_DECISION
+
+        # Normalize optional execution hints
+        try:
+            trade_style_norm = str(trade_style or "").strip().lower()
+        except Exception:
+            trade_style_norm = ""
+        if trade_style_norm not in {"trend", "range", ""}:
+            trade_style_norm = ""
+
+        if ttl_minutes is not None:
+            ttl_minutes = max(1, min(240, int(ttl_minutes)))
+
+        if max_chase_pct is not None:
+            # Keep this conservative by default.
+            max_chase_pct = max(0.0, min(2.0, float(max_chase_pct)))
+
+        # Parse entry_zone if present
+        parsed_entry_zone = []
+        try:
+            if isinstance(entry_zone, (list, tuple)) and len(entry_zone) == 2:
+                z0 = float(entry_zone[0])
+                z1 = float(entry_zone[1])
+                if z0 > z1:
+                    z0, z1 = z1, z0
+                parsed_entry_zone = [z0, z1]
+        except Exception as e:
+            logger.warning(f"Failed to parse entry_zone: {e}")
+            parsed_entry_zone = []
         
         # Validate GO decision has required prices
         if dec == "GO":
@@ -140,26 +192,53 @@ def call_tactical_ai(payload: dict) -> dict:
         decision["entry_price"] = entry_price
         decision["sl_price"] = sl_price
         decision["tp_price"] = tp_price
+        decision["tp1_price"] = tp1_price
+        decision["tp2_price"] = tp2_price
+        decision["tp3_price"] = tp3_price
+        decision["tp1_close_percent"] = tp1_close_percent
+        decision["sl_after_tp1_price"] = sl_after_tp1_price
+        decision["tp2_close_percent"] = tp2_close_percent
+        decision["sl_after_tp2_price"] = sl_after_tp2_price
+        decision["entry_zone"] = parsed_entry_zone
         decision["wait_for_price"] = wait_for_price
-        decision["entry_type"] = entry_type
+        # Normalize entry_type
+        try:
+            entry_type_norm = str(entry_type or "market").strip().lower()
+        except Exception:
+            entry_type_norm = "market"
+        if entry_type_norm not in {"market", "limit", "wait_for_price"}:
+            entry_type_norm = "market"
+
+        decision["entry_type"] = entry_type_norm
+        decision["trade_style"] = trade_style_norm or None
+        decision["ttl_minutes"] = ttl_minutes
+        decision["max_chase_pct"] = max_chase_pct
         
-        # Validate reason length (должно быть max 15 słów)
-        reason = decision.get("reason", "")
+        # Validate reason length (max 20 words)
+        reason = str(decision.get("reason", "") or "").strip()
         word_count = len(reason.split())
         if word_count > 20:
             logger.warning(f"Reason too long ({word_count} words), truncating")
-            decision["reason"] = " ".join(reason.split()[:20]) + "..."
+            reason = " ".join(reason.split()[:20]) + "..."
+            decision["reason"] = reason
+        else:
+            decision["reason"] = reason
         
         # ADD MISSING FIELDS FOR trade_planner compatibility
         if "chosen_strategy" not in decision:
-            # Infer strategy from tactical setup type
-            setup_type = payload.get("strategic_context", {}).get("tactical_perspective", {}).get("entry_setup", {}).get("type", "")
+            # Infer strategy from tactical setup type; MUST match trade_planner.MIN_RR_BY_STRATEGY keys
+            setup_type = (
+                payload.get("strategic_context", {})
+                .get("tactical_perspective", {})
+                .get("entry_setup", {})
+                .get("type", "")
+            )
             if setup_type == "pullback":
                 decision["chosen_strategy"] = "trend_follow"
             elif setup_type == "breakout":
-                decision["chosen_strategy"] = "breakout"
+                decision["chosen_strategy"] = "breakout_scalp"
             elif setup_type == "rejection":
-                decision["chosen_strategy"] = "rejection"
+                decision["chosen_strategy"] = "mean_reversion"
             else:
                 decision["chosen_strategy"] = "trend_follow"  # default
         
@@ -170,12 +249,14 @@ def call_tactical_ai(payload: dict) -> dict:
                 "preferred_price_zone": []
             }
         
+        reason_preview = (reason[:160] + ("" if len(reason) <= 160 else "..."))
         logger.info(
             f"Tactical AI decision | {dec} | "
             f"Entry: {entry_price} | SL: {sl_price} | TP: {tp_price} | "
-            f"Type: {entry_type} | Wait: {wait_for_price} | "
+            f"TP1: {tp1_price} | TP2: {tp2_price} | TP3: {tp3_price} | Zone: {parsed_entry_zone if parsed_entry_zone else None} | "
+            f"Type: {entry_type} | Wait: {wait_for_price} | Style: {decision.get('trade_style')} | TTL: {ttl_minutes} | Chase: {max_chase_pct} | "
             f"Confidence: {decision.get('confidence_score', 0.0):.2f} | "
-            f"Reason: {reason[:50]}..."
+            f"Reason: {reason_preview}"
         )
         
         return decision
@@ -248,16 +329,4 @@ if __name__ == "__main__":
     print("\n✅ Decision received:")
     print(json.dumps(decision, indent=2, ensure_ascii=False))
     
-    # Token estimate
-    import tiktoken
-    enc = tiktoken.encoding_for_model("gpt-4")
-    
-    prompt_tokens = len(enc.encode(TACTICAL_SYSTEM_PROMPT))
-    payload_tokens = len(enc.encode(json.dumps(test_payload)))
-    output_tokens = len(enc.encode(json.dumps(decision)))
-    
-    print(f"\n📊 Token Usage Estimate:")
-    print(f"  Prompt: ~{prompt_tokens} tokens")
-    print(f"  Payload: ~{payload_tokens} tokens")
-    print(f"  Output: ~{output_tokens} tokens")
-    print(f"  TOTAL: ~{prompt_tokens + payload_tokens + output_tokens} tokens per request")
+    # Optional token estimate removed to keep dependencies minimal.

@@ -15,6 +15,7 @@ Zasady:
 """
 
 import logging
+import os
 from typing import Dict, Any
 
 from logging_config import setup_logging
@@ -27,32 +28,37 @@ logger = logging.getLogger("trade_planner")
 # =====================================================================
 SL_TP_RANGES = {
     "5m": {
-        "sl_range": (0.3, 1.5),
-        "tp_range": (0.6, 4.0),
+        # 5m scalps often use tighter SL/TP than 15m.
+        # Keep a floor above pure noise (validate_and_clamp_sl_tp already rejects <0.1%).
+        # NOTE: For high-volatility alts, 5m can legitimately require wider stops.
+        # Hard safety cap is still enforced below (sl_percent > 5% -> invalid).
+        "sl_range": (0.3, 5.0),
+        "tp_range": (0.6, 8.0),
     },
     "15m": {
-        "sl_range": (0.5, 2.0),
+        "sl_range": (0.6, 3.5),
         "tp_range": (1.0, 6.0),
     },
 }
 
 DEFAULT_SL_TP_RANGE = {
-    "sl_range": (0.5, 2.0),
-    "tp_range": (1.0, 6.0),
+    "sl_range": (0.6, 2.0),
+    "tp_range": (1.0, 3.0),
 }
 
 # =====================================================================
 # MINIMALNE R:R (RISK:REWARD) PER STRATEGIA
 # =====================================================================
 MIN_RR_BY_STRATEGY = {
-    "trend_follow": 1.5,
+    # Pod cel "kilka trade'ów dziennie" i TP 1–3% nie narzucamy wysokiego R:R.
+    "trend_follow": 1.2,
     "mean_reversion": 1.0,
     "range": 1.0,
     "breakout_scalp": 1.0,
 }
 
 BREAKOUT_SCALP_RULES = {
-    "min_sl_percent": 0.2,
+    "min_sl_percent": 0.6,
 }
 
 # =====================================================================
@@ -69,38 +75,71 @@ SYMBOL_DEFAULT_LEVERAGE = {
 }
 
 
-def choose_risk_usdt(total_equity: float) -> float:
+def choose_leverage(symbol: str, sl_percent: float) -> int:
+    """Choose informational leverage for margin calculations.
+
+    Policy (per user request):
+    - SL <= 1.5% => 10x
+    - SL  > 1.5% => 6x (covers 1.5–3.5% range)
+
+    Safety/compat:
+    - Apply this dynamic rule only for symbols whose default leverage is 10x.
+      This avoids changing BTC's 25x (and any other custom defaults).
     """
-    Krzywa ryzyka:
-    - <100      → max 10 USDT
-    - 100–500   → 8%
-    - 500–1000  → 5%
-    - 1000–5000 → 3%
-    - 5000–10000→ 2%
-    - >10000    → 1%
+
+    default = int(SYMBOL_DEFAULT_LEVERAGE.get(symbol, 3))
+    if default != 10:
+        return default
+
+    try:
+        sl = float(sl_percent)
+    except Exception:
+        return default
+
+    if sl <= 1.5:
+        return 10
+    return 6
+
+
+def choose_risk_usdt(total_equity: float) -> float:
+    """Wybór ryzyka per trade.
+
+    Domyślnie bezpiecznie (jak Kameleon): 1% kapitału.
+
+    Env:
+    - RISK_PER_TRADE_PCT (default 1.0)
+    - RISK_MAX_USDT (default 25)
+    - RISK_MIN_USDT (default 2)
     """
 
     if total_equity <= 0:
         return 0.0
 
-    if total_equity < 100:
-        return min(total_equity * 0.10, 10.0)
-    if total_equity < 500:
-        return total_equity * 0.08
-    if total_equity < 1000:
-        return total_equity * 0.05
-    if total_equity < 5000:
-        return total_equity * 0.03
-    if total_equity < 10000:
-        return total_equity * 0.02
-    return total_equity * 0.01
+    try:
+        pct = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))
+    except Exception:
+        pct = 1.0
+    try:
+        max_usdt = float(os.getenv("RISK_MAX_USDT", "25"))
+    except Exception:
+        max_usdt = 25.0
+    try:
+        min_usdt = float(os.getenv("RISK_MIN_USDT", "2"))
+    except Exception:
+        min_usdt = 2.0
+
+    pct = max(0.0, min(5.0, pct))
+    risk = total_equity * (pct / 100.0)
+    risk = max(min_usdt, min(max_usdt, risk))
+    return float(risk)
 
 
 def validate_and_clamp_sl_tp(
     sl_percent: float,
     tp_percent: float,
     timeframe: str,
-    strategy_type: str = "trend_follow"
+    strategy_type: str = "trend_follow",
+    strict: bool = False,
 ) -> Dict[str, Any]:
     """
     Waliduje i przycina SL/TP do bezpiecznych zakreów.
@@ -148,9 +187,23 @@ def validate_and_clamp_sl_tp(
     sl_min, sl_max = tf_ranges["sl_range"]
     tp_min, tp_max = tf_ranges["tp_range"]
 
-    # 3. Clamping (przycięcie do zakresy)
+    # Strategy-specific adjustments (range trading prefers smaller TPs).
+    if str(strategy_type or "").strip().lower() == "range":
+        tp_min = min(tp_min, 0.6)
+        tp_max = min(tp_max, 2.0)
+
+    # 3. Clamping (przycięcie do zakresy) albo strict rejection
     sl_clamped = max(min(sl_percent, sl_max), sl_min)
     tp_clamped = max(min(tp_percent, tp_max), tp_min)
+
+    if strict and (sl_clamped != sl_percent or tp_clamped != tp_percent):
+        return {
+            "status": "invalid",
+            "reason": (
+                f"SL/TP out of range for tf={timeframe} "
+                f"(SL {sl_min}-{sl_max}%, TP {tp_min}-{tp_max}%)"
+            ),
+        }
 
     if sl_clamped != sl_percent or tp_clamped != tp_percent:
         logger.warning(
@@ -240,6 +293,18 @@ def build_trade_plan(payload: Dict[str, Any], decision: Dict[str, Any]) -> Dict[
     current_price = float(candles[-1][4])  # Last close as reference
     strategy_type = decision.get("chosen_strategy", "trend_follow")
 
+    # Optional execution hints
+    entry_type = str(decision.get("entry_type") or "market").strip().lower()
+    entry_zone = decision.get("entry_zone") or []
+    wait_for_price = decision.get("wait_for_price")
+    ttl_minutes = decision.get("ttl_minutes")
+    max_chase_pct = decision.get("max_chase_pct")
+    trade_style = str(decision.get("trade_style") or "").strip().lower()
+
+    # Map trade_style -> strategy_type when provided.
+    if trade_style == "range":
+        strategy_type = "range"
+
     # ========================================================================
     # NOWA LOGIKA: Sprawdz czy AI podał konkretne ceny czy procenty
     # ========================================================================
@@ -293,13 +358,28 @@ def build_trade_plan(payload: Dict[str, Any], decision: Dict[str, Any]) -> Dict[
         
         logger.info(f"[trade_planner] Calculated from prices: SL={sl_percent:.2f}%, TP={tp_percent:.2f}%, R:R={rr_ratio:.2f}")
         
+        # Validate against SL/TP ranges (strict: do NOT silently clamp AI prices)
+        validation_result = validate_and_clamp_sl_tp(
+            sl_percent=sl_percent,
+            tp_percent=tp_percent,
+            timeframe=timeframe,
+            strategy_type=strategy_type,
+            strict=True,
+        )
+
+        if validation_result["status"] != "ok":
+            return {
+                "status": "invalid",
+                "reason": validation_result["reason"],
+            }
+
         # Validate R:R minimum
-        min_rr = MIN_RR_BY_STRATEGY.get(strategy_type, 1.5)
+        min_rr = MIN_RR_BY_STRATEGY.get(strategy_type, 1.2)
         if rr_ratio < min_rr:
             logger.warning(f"[trade_planner] R:R {rr_ratio:.2f} < minimum {min_rr} for {strategy_type}")
             return {
                 "status": "invalid",
-                "reason": f"R:R {rr_ratio:.2f} below minimum {min_rr} for {strategy_type}"
+                "reason": f"R:R {rr_ratio:.2f} below minimum {min_rr} for {strategy_type}",
             }
     
     # FALLBACK: Jeśli AI podał procenty (stare API lub backtest)
@@ -340,7 +420,8 @@ def build_trade_plan(payload: Dict[str, Any], decision: Dict[str, Any]) -> Dict[
             side = "sell"
 
     # 4. Ryzyko USDT z kapitału
-    total_equity = float(payload.get("capital_profile", {}).get("total_equity", 0))
+    capital_profile = payload.get("capital_profile", {}) or {}
+    total_equity = float(capital_profile.get("total_equity", 0))
     risk_usdt = choose_risk_usdt(total_equity)
 
     if risk_usdt <= 0:
@@ -358,18 +439,108 @@ def build_trade_plan(payload: Dict[str, Any], decision: Dict[str, Any]) -> Dict[
     qty = risk_usdt / risk_per_unit
 
     # Mapowanie dźwigni (informacyjnie)
-    leverage = SYMBOL_DEFAULT_LEVERAGE.get(symbol, 3)
+    leverage = choose_leverage(symbol, sl_percent)
 
     # Wartość i margin
     position_value_usdt = qty * entry_price
     margin_usdt = position_value_usdt / leverage if leverage > 0 else position_value_usdt
+
+    # Prefer using Bybit-reported available (free) USDT for sizing/caps.
+    # NOTE: Some account types report total equity separately from free margin.
+    available_usdt = None
+    try:
+        available_usdt = float(capital_profile.get("available_usdt"))
+        if available_usdt <= 0:
+            available_usdt = None
+    except Exception:
+        available_usdt = None
+
+    # Optional: hard target margin as % of available funds (free margin).
+    # Env:
+    # - TARGET_MARGIN_PCT (e.g. 40) => scale qty so margin ~= 40% of available_usdt
+    target_margin_pct = None
+    try:
+        raw = (os.getenv("TARGET_MARGIN_PCT", "") or "").strip()
+        if raw:
+            target_margin_pct = float(raw)
+    except Exception:
+        target_margin_pct = None
+
+    # Optional safety cap: do not allocate more than X% of available (or equity) as margin for a single trade.
+    # This is a *cap* (not a target).
+    max_margin_pct = None
+    try:
+        raw = (os.getenv("MAX_MARGIN_PCT", "") or "").strip()
+        if raw:
+            max_margin_pct = float(raw)
+    except Exception:
+        max_margin_pct = None
+
+    cap_base_usdt = float(available_usdt if available_usdt is not None else total_equity)
+    cap_base_usdt = max(0.0, cap_base_usdt)
+
+    # Apply target margin (if configured) using cap_base_usdt as the reference.
+    if target_margin_pct is not None and cap_base_usdt > 0 and margin_usdt > 0:
+        target_margin_pct = max(0.0, min(100.0, target_margin_pct))
+        desired_margin_usdt = cap_base_usdt * (target_margin_pct / 100.0)
+
+        # If a cap is configured too, enforce it as an upper bound.
+        if max_margin_pct is not None:
+            max_margin_pct = max(1.0, min(100.0, max_margin_pct))
+            desired_margin_usdt = min(desired_margin_usdt, cap_base_usdt * (max_margin_pct / 100.0))
+
+        if desired_margin_usdt > 0 and desired_margin_usdt != margin_usdt:
+            scale = float(desired_margin_usdt) / float(margin_usdt)
+            qty = float(qty) * float(scale)
+            position_value_usdt = qty * float(entry_price)
+            margin_usdt = position_value_usdt / leverage if leverage > 0 else position_value_usdt
+            risk_usdt = qty * float(risk_per_unit)
+            logger.warning(
+                f"[planner_margin_target] symbol={symbol} | target_margin={target_margin_pct:.1f}% base={cap_base_usdt:.4f} | "
+                f"qty_scaled={qty:.6f} | margin_usdt={margin_usdt:.2f}/{desired_margin_usdt:.2f}"
+            )
+
+    # Apply cap-only behavior (when TARGET_MARGIN_PCT is not set).
+    if target_margin_pct is None and max_margin_pct is not None and cap_base_usdt > 0 and margin_usdt > 0:
+        max_margin_pct = max(1.0, min(100.0, max_margin_pct))
+        max_margin_usdt = float(cap_base_usdt) * (max_margin_pct / 100.0)
+
+        if margin_usdt > max_margin_usdt:
+            scale = max_margin_usdt / float(margin_usdt)
+            qty = float(qty) * float(scale)
+            position_value_usdt = qty * float(entry_price)
+            margin_usdt = position_value_usdt / leverage if leverage > 0 else position_value_usdt
+            risk_usdt = qty * float(risk_per_unit)
+
+            logger.warning(
+                f"[planner_margin_cap] symbol={symbol} | capped margin to {max_margin_pct:.1f}% base={cap_base_usdt:.4f} | "
+                f"qty_scaled={qty:.6f} | margin_usdt={margin_usdt:.2f}/{max_margin_usdt:.2f}"
+            )
     
-    # Trailing stop z strategy analysis (jeśli dostępne, np. Kameleon)
-    trailing_stop_pct = 0.5  # Default
-    strategy_analysis = payload.get("strategy_analysis", {})
-    if strategy_analysis:
-        metadata = strategy_analysis.get("metadata", {})
-        trailing_stop_pct = metadata.get("trailing_stop_pct", 0.5)
+    # Trailing stop: stała, bezpieczna wartość dla AI-only flow
+    trailing_stop_pct = 0.5
+
+    # 5a. Entry mode mapping (virtual limit/zone waiting)
+    entry_mode = "market_now"
+    parsed_zone = []
+    try:
+        if isinstance(entry_zone, (list, tuple)) and len(entry_zone) == 2:
+            z0, z1 = float(entry_zone[0]), float(entry_zone[1])
+            if z0 > z1:
+                z0, z1 = z1, z0
+            parsed_zone = [z0, z1]
+    except Exception:
+        parsed_zone = []
+
+    if parsed_zone:
+        entry_mode = "wait_for_zone"
+    elif wait_for_price is not None:
+        entry_mode = "wait_for_price"
+    elif entry_type in {"limit", "wait_for_price"}:
+        # If AI says limit but didn't provide a separate wait target, use entry_price.
+        if ai_entry_price is not None:
+            entry_mode = "wait_for_price"
+            wait_for_price = float(ai_entry_price)
 
     # 5. Zwrot pełnego planu z parametrami soft TP i trailing stop
     return {
@@ -398,4 +569,13 @@ def build_trade_plan(payload: Dict[str, Any], decision: Dict[str, Any]) -> Dict[
         
         # Trailing stop (z strategy, np. Kameleon = 0.5%)
         "trailing_stop_pct": trailing_stop_pct,
+
+        # Entry scheduling / execution hints
+        "entry_mode": entry_mode,
+        "entry_zone": parsed_zone,
+        "wait_for_price": float(wait_for_price) if wait_for_price is not None else None,
+        "ttl_minutes": int(ttl_minutes) if ttl_minutes is not None else None,
+        "max_chase_pct": float(max_chase_pct) if max_chase_pct is not None else None,
+        "trade_style": trade_style or None,
+        "chosen_strategy": strategy_type,
     }

@@ -1,27 +1,29 @@
+"""Strategy Router - wybiera strategię na podstawie timeframe.
+
+W tej wersji repo trzymamy routing odporny na brak "legacy" strategii.
+Jeśli moduł strategii nie istnieje w `strategies/`, router nadal się ładuje.
 """
-Strategy Router - Wybiera strategię na podstawie timeframe
-"""
+
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict
 
 logger = logging.getLogger("strategy_router")
 
-# Import strategies
-from strategies.scalping_15m import Scalping15mStrategy
-from strategies.swing_1h import Swing1hStrategy
-from strategies.cest_4h import CEST4hStrategy
-from strategies.ema_bxtrender_15m import EMABxTrender15mStrategy
 from strategies.kameleon import KameleonStrategy
 
+try:
+    from strategies.scalping_15m import Scalping15mStrategy
+except Exception:
+    Scalping15mStrategy = None
+
+
 STRATEGIES = {
-    "15m": KameleonStrategy(timeframe="15m", trailing_stop_pct=0.5, risk_pct=1.0),  # NEW: Kameleon strategy (Heikin-Ashi + EMA50)
-    "30m": KameleonStrategy(timeframe="30m", trailing_stop_pct=0.5, risk_pct=1.0),  # Kameleon dla M30
-    "1h": Swing1hStrategy(),
-    "4h": CEST4hStrategy(),
-    
-    # Backup: Poprzednia strategia dostępna jako "ema15m"
-    "ema15m": EMABxTrender15mStrategy(),
+    "15m": KameleonStrategy(timeframe="15m", trailing_stop_pct=0.5, risk_pct=1.0),
+    "30m": KameleonStrategy(timeframe="30m", trailing_stop_pct=0.5, risk_pct=1.0),
 }
+
+if Scalping15mStrategy is not None:
+    STRATEGIES["scalping15m"] = Scalping15mStrategy()
 
 
 def get_strategy(timeframe: str):

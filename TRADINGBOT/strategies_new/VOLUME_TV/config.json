@@ -1,0 +1,18 @@
+{
+  "name": "VOLUME_TV",
+  "timeframe": "5m",
+  "strategy_type": "breakout_scalp",
+  "risk_pct": 1.0,
+  "volume_spike_ratio_min": 1.5,
+  "breakout_lookback": 20,
+  "require_breakout": true,
+  "ema_period": 50,
+  "ema_filter": true,
+  "sl_percent": 1.0,
+  "tp_percent": 2.0,
+  "notes": {
+    "default_mode": "dry_run",
+    "entry": "market_now",
+    "guardrails": "Final validation/clamping is enforced by trade_planner"
+  }
+}

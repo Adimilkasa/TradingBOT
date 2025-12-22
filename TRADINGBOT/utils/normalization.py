@@ -1,32 +1,11 @@
 # utils/normalization.py
 
 import logging
+import re
 
 logger = logging.getLogger("normalization")
 
-# Znane symbole USDT perpetual na Bybit
-VALID_BYBIT_SYMBOLS = {
-    "BTC/USDT",
-    "XRP/USDT",
-    "SOL/USDT",
-    "ETH/USDT",
-    "BNB/USDT",
-    "ADA/USDT",
-    "DOGE/USDT",
-    "DOT/USDT",
-    "LINK/USDT",
-    "XLM/USDT",
-    "LTC/USDT",
-    "BCH/USDT",
-    "AVAX/USDT",
-    "MATIC/USDT",
-    "ARB/USDT",
-    "OP/USDT",
-    "NEAR/USDT",
-    "APT/USDT",
-    "FTM/USDT",
-    "ATOM/USDT",
-}
+_CCXT_USDT_SUFFIX_RE = re.compile(r"^(?P<base>[A-Z0-9]+)/USDT(?::USDT)?$")
 
 
 def is_valid_bybit_symbol(symbol: str) -> bool:
@@ -42,16 +21,17 @@ def is_valid_bybit_symbol(symbol: str) -> bool:
     if not symbol:
         return False
     
-    symbol_upper = symbol.upper()
-    is_valid = symbol_upper in VALID_BYBIT_SYMBOLS
-    
-    if not is_valid:
-        logger.debug(f"Symbol {symbol} not in Bybit USDT perpetuals whitelist")
-    
-    return is_valid
+    # Gatekeeper universe comes from Bybit REST, so it may include many symbols.
+    # Be permissive here: accept any BASE/USDT (and CCXT Bybit linear suffix BASE/USDT:USDT).
+    # If you need strict validation, do it against Bybit REST tickers/markets, not a hardcoded list.
+    symbol_upper = symbol.upper().strip()
+    if _CCXT_USDT_SUFFIX_RE.match(symbol_upper):
+        return True
+    logger.debug(f"Symbol {symbol} failed basic Bybit USDT perp format validation")
+    return False
 
 
-def normalize_symbol(symbol_raw: str) -> str:
+def normalize_symbol(symbol_raw: str):
     """
     Normalizuje symbole z TradingView / alertów i waliduje vs Bybit.
     Przykłady:
@@ -67,39 +47,24 @@ def normalize_symbol(symbol_raw: str) -> str:
         logger.debug("normalize_symbol: empty symbol")
         return None
 
-    # Jeśli już znormalizowany (contains "/"), tylko waliduj
+    # Jeśli wygląda jak CCXT symbol: BASE/USDT albo BASE/USDT:USDT (Bybit linear)
     if "/" in symbol_raw:
-        symbol_upper = symbol_raw.upper()
+        symbol_upper = symbol_raw.upper().strip()
+        # Normalize Bybit CCXT linear suffix
+        if symbol_upper.endswith(":USDT"):
+            symbol_upper = symbol_upper.split(":", 1)[0]
         if is_valid_bybit_symbol(symbol_upper):
-            logger.debug(f"normalize_symbol: {symbol_raw} already normalized and valid")
+            logger.debug(f"normalize_symbol: {symbol_raw} already normalized")
             return symbol_upper
-        else:
-            logger.debug(f"normalize_symbol: {symbol_raw} invalid on Bybit")
-            return None
+        logger.debug(f"normalize_symbol: {symbol_raw} invalid format")
+        return None
 
-    s = symbol_raw.upper().replace("PERP", "").replace(".P", "")
+    s = symbol_raw.upper().strip().replace("PERP", "").replace(".P", "")
 
+    # Keep a small mapping for a few known legacy aliases, but default to BASE/USDT.
     mapping = {
         "BTCUSDT": "BTC/USDT",
-        "XRPUSDT": "XRP/USDT",
-        "SOLUSDT": "SOL/USDT",
         "ETHUSDT": "ETH/USDT",
-        "BNBUSDT": "BNB/USDT",
-        "ADAUSDT": "ADA/USDT",
-        "DOGEUSDT": "DOGE/USDT",
-        "DOTUSDT": "DOT/USDT",
-        "LINKUSDT": "LINK/USDT",
-        "XLMUSDT": "XLM/USDT",
-        "LTCUSDT": "LTC/USDT",
-        "BCHUSDT": "BCH/USDT",
-        "AVAXUSDT": "AVAX/USDT",
-        "MATICUSDT": "MATIC/USDT",
-        "ARBUSDT": "ARB/USDT",
-        "OPUSDT": "OP/USDT",
-        "NEARUSDT": "NEAR/USDT",
-        "APTUSDT": "APT/USDT",
-        "FTMUSDT": "FTM/USDT",
-        "ATOMUSDT": "ATOM/USDT",
     }
 
     if s in mapping:
@@ -110,9 +75,9 @@ def normalize_symbol(symbol_raw: str) -> str:
         logger.debug(f"normalize_symbol: Could not parse {symbol_raw}")
         return None
 
-    # Waliduj czy symbol istnieje na Bybit
+    # Basic format validation only.
     if not is_valid_bybit_symbol(normalized):
-        logger.debug(f"normalize_symbol: {normalized} not available on Bybit")
+        logger.debug(f"normalize_symbol: {normalized} invalid format")
         return None
     
     logger.debug(f"normalize_symbol: {symbol_raw} → {normalized} (valid on Bybit)")

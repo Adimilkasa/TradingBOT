@@ -101,31 +101,46 @@ def check_strategic_cache():
     # Check for recent briefs
     now = datetime.now()
     max_age = timedelta(hours=24)
-    
-    briefs = ["BTCUSDT_daily_brief.json", "BTCUSDT_tactical_brief.json"]
+
+    # Prefer configured symbol list from webhook; fallback to BTC only.
+    symbols = ["BTC/USDT"]
+    try:
+        sys.path.insert(0, str(Path(__file__).parent))
+        import tv_webhook
+
+        raw = getattr(tv_webhook, "SUPPORTED_SYMBOLS", None)
+        if isinstance(raw, (list, tuple, set)) and raw:
+            # tv_webhook symbols look like: BTC/USDT, ETH/USDT, ...
+            symbols = list(raw)
+    except Exception:
+        pass
+
     all_present = True
-    
-    for brief in briefs:
-        brief_path = cache_dir / brief
-        if brief_path.exists():
-            age = now - datetime.fromtimestamp(brief_path.stat().st_mtime)
-            
-            # Check if valid JSON
-            try:
-                with open(brief_path) as f:
-                    data = json.load(f)
-                
-                if age < max_age:
-                    print(f"  {GREEN}✓{RESET} {brief} ({age.seconds // 3600}h old)")
-                else:
-                    print(f"  {YELLOW}⚠{RESET}  {brief} ({age.days}d old - may be stale)")
-            except Exception as e:
-                print(f"  {RED}✗{RESET} {brief} is invalid: {e}")
+    for sym in symbols:
+        sym_key = str(sym).replace("/", "")
+        briefs = [f"{sym_key}_daily_brief.json", f"{sym_key}_tactical_brief.json"]
+
+        for brief in briefs:
+            brief_path = cache_dir / brief
+            if brief_path.exists():
+                age = now - datetime.fromtimestamp(brief_path.stat().st_mtime)
+
+                # Check if valid JSON
+                try:
+                    with open(brief_path) as f:
+                        json.load(f)
+
+                    if age < max_age:
+                        print(f"  {GREEN}✓{RESET} {brief} ({age.seconds // 3600}h old)")
+                    else:
+                        print(f"  {YELLOW}⚠{RESET}  {brief} ({age.days}d old - may be stale)")
+                except Exception as e:
+                    print(f"  {RED}✗{RESET} {brief} is invalid: {e}")
+                    all_present = False
+            else:
+                print(f"  {RED}✗{RESET} {brief} not found")
                 all_present = False
-        else:
-            print(f"  {RED}✗{RESET} {brief} not found")
-            all_present = False
-    
+
     return all_present
 
 def check_data_cache():

@@ -38,8 +38,30 @@ Candle = List[float]
 # ===============================
 
 def symbol_to_filename(symbol: str) -> str:
-    """BTC/USDT → BTCUSDT"""
-    return symbol.replace("/", "").upper()
+    """Return a Windows-safe filename stem for a symbol.
+
+    Examples:
+    - BTC/USDT -> BTCUSDT
+    - ENA/USDT:USDT -> ENAUSDT_USDT
+    """
+    s = (symbol or "").upper()
+    return s.replace("/", "").replace(":", "_").replace(".", "")
+
+
+def _canonical_bybit_linear_symbol(symbol: str) -> str:
+    """Ensure CCXT symbol targets Bybit USDT linear perps.
+
+    - 'BTC/USDT' -> 'BTC/USDT:USDT'
+    - 'BTC/USDT:USDT' -> unchanged
+    """
+    s = (symbol or "").strip().upper()
+    if not s:
+        return s
+    if ":" in s:
+        return s
+    if s.endswith("/USDT"):
+        return s + ":USDT"
+    return s
 
 
 def cache_path(symbol: str, timeframe: str) -> Path:
@@ -140,10 +162,14 @@ def load_cached(symbol: str, timeframe: str) -> List[Candle]:
 def fetch_ohlcv_fallback(symbol: str, timeframe: str, limit: int = 1000) -> List[Candle]:
     """Pobiera świece z Bybit, jeśli cache jest pusty."""
     try:
-        exchange = ccxt.bybit({"enableRateLimit": True})
-        candles = exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
+        sym = _canonical_bybit_linear_symbol(symbol)
+        exchange = ccxt.bybit({
+            "enableRateLimit": True,
+            "options": {"defaultType": "linear"},
+        })
+        candles = exchange.fetch_ohlcv(sym, timeframe, limit=limit)
         candles = sorted(candles, key=lambda c: c[0])
-        save_cached_candles(symbol, timeframe, candles)
+        save_cached_candles(sym, timeframe, candles)
         return candles
     except Exception as e:
         logger.error(f"[CANDLES] ERROR fallback fetch {symbol} {timeframe}: {e}")
@@ -162,14 +188,21 @@ def load_or_fetch(symbol: str, timeframe: str, ignore_ttl: bool = False) -> Opti
     If ignore_ttl==False and cached data expired/missing -> return None.
     If ignore_ttl==True, behave like legacy: try cache then fallback fetch.
     """
+    sym = _canonical_bybit_linear_symbol(symbol)
+    legacy_sym = (symbol or "").split(":", 1)[0].strip().upper()
+
     if ignore_ttl:
-        candles = load_cached(symbol, timeframe)
+        candles = load_cached(sym, timeframe)
+        if (not candles) and legacy_sym and legacy_sym != sym:
+            candles = load_cached(legacy_sym, timeframe)
         if candles:
             return candles[-2000:]
-        return fetch_ohlcv_fallback(symbol, timeframe)
+        return fetch_ohlcv_fallback(sym, timeframe)
 
     # respect TTL
-    candles = load_cached_candles(symbol, timeframe, ignore_ttl=False)
+    candles = load_cached_candles(sym, timeframe, ignore_ttl=False)
+    if candles is None and legacy_sym and legacy_sym != sym:
+        candles = load_cached_candles(legacy_sym, timeframe, ignore_ttl=False)
     if candles is None:
         return None
     return candles[-2000:]

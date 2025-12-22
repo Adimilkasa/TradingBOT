@@ -8,12 +8,12 @@ Ujednolicona wersja: używa wyłącznie:
 """
 
 import time
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from utils.normalization import normalize_symbol, normalize_timeframe
 from utils.candles import build_market_with_indicators
 
-from account_info import fetch_total_equity_usdt
+from account_info import fetch_total_equity_usdt, fetch_usdt_balance_snapshot
 
 
 # =========================================================
@@ -46,14 +46,24 @@ def build_capital_profile() -> dict:
     - pobiera equity z Bybit
     - ustawia limity ryzyka
     """
+    equity = 0.0
+    available_usdt = 0.0
     try:
-        equity = fetch_total_equity_usdt()
+        snap = fetch_usdt_balance_snapshot()
+        equity = float(snap.get("total") or 0.0)
+        available_usdt = float(snap.get("free") or 0.0)
     except Exception:
-        equity = 1000.0  # fallback
+        # Fallback: older behavior
+        try:
+            equity = fetch_total_equity_usdt()
+        except Exception:
+            equity = 1000.0
+        available_usdt = float(equity)
 
     return {
         "balance_total": equity,
         "total_equity": equity,
+        "available_usdt": available_usdt,
         "risk_mode": "normal",
 
         # Bucket – ważne dla trade_planner
@@ -72,7 +82,7 @@ def build_capital_profile() -> dict:
 
 def build_ai_payload(symbol: str,
                      direction: str = "LONG",
-                     timeframe: str = "5m") -> Dict[str, Any]:
+                     timeframe: str = "5m") -> Optional[Dict[str, Any]]:
     """
     Tworzy spójny payload dla modułu AI.
     - normalizuje symbol i TF
@@ -83,6 +93,8 @@ def build_ai_payload(symbol: str,
 
     # Normalizacja symboli
     symbol_ccxt = normalize_symbol(symbol)
+    if not symbol_ccxt:
+        return None
     timeframe_norm = normalize_timeframe(timeframe)
     direction = direction.upper()
 

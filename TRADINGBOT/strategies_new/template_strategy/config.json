@@ -1,0 +1,11 @@
+{
+  "name": "TEMPLATE_NEW",
+  "timeframe": "15m",
+  "risk_pct": 1.0,
+  "sl_percent_max": 1.5,
+  "tp_percent_target": 2.0,
+  "notes": {
+    "bybit": "USDT linear perps only",
+    "default_mode": "dry_run"
+  }
+}
