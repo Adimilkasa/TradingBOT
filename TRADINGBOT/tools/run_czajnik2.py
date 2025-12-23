@@ -33,6 +33,40 @@ _CB_MAX_LOSS_USDT = 3.0
 _CB_PAUSE_SECONDS = 3 * 60 * 60
 
 
+# czajnik2: strict entry timing tuning (percent-of-candle, 0-100)
+# These defaults were lowered to allow earlier entries on the first HA color flip.
+CZAJNIK2_ENTRY_THRESHOLD_DEFAULT = 0.30
+CZAJNIK2_MIN_CONFIDENCE_DEFAULT = 0.65
+CZAJNIK2_STRICT_FIRST_BODY_PCT_DEFAULT = 12.0
+CZAJNIK2_STRICT_SECOND_BODY_PCT_AFTER_DOJI_DEFAULT = 18.0
+CZAJNIK2_STRICT_CONFIRM_REAL_CANDLES_DEFAULT = False
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        raw = os.getenv(name)
+        if raw is None:
+            return float(default)
+        raw = str(raw).strip()
+        if not raw:
+            return float(default)
+        return float(raw)
+    except Exception:
+        return float(default)
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return bool(default)
+    raw = str(raw).strip().lower()
+    if raw in {"1", "true", "yes", "y", "on"}:
+        return True
+    if raw in {"0", "false", "no", "n", "off"}:
+        return False
+    return bool(default)
+
+
 def _iso_utc(ts: Optional[int] = None) -> str:
     if ts is None:
         return datetime.now(timezone.utc).isoformat()
@@ -130,15 +164,80 @@ def _realized_pnl_usdt_last_12h(*, strategy_name: str = "czajnik2") -> float:
     return float(total)
 
 
+def _count_closed_trades(*, strategy_name: str = "czajnik2", mode: str = "live") -> int:
+    """Counts closed (exit) trades in the unified trade journal.
+
+    Used to stop a live experiment after N closed trades.
+    """
+
+    path = trade_journal_path()
+    if not path.exists():
+        return 0
+
+    target_strategy = str(strategy_name or "").strip().lower()
+    target_mode = str(mode or "").strip().lower()
+
+    count = 0
+    try:
+        with path.open("r", newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if str(row.get("event") or "").strip().lower() != "exit":
+                    continue
+                if str(row.get("mode") or "").strip().lower() != target_mode:
+                    continue
+                if str(row.get("strategy") or "").strip().lower() != target_strategy:
+                    continue
+                count += 1
+    except Exception:
+        return 0
+
+    return int(count)
+
+
 DEFAULT_SYMBOLS: List[str] = [
-    "BEAT/USDT:USDT",
     "FOLKS/USDT:USDT",
     "NIGHT/USDT:USDT",
     "RAVE/USDT:USDT",
     "ZEC/USDT:USDT",
     "FARTCOIN/USDT:USDT",
     "LIGHT/USDT:USDT",
+    "H/USDT:USDT",
+    "PIPPIN/USDT:USDT",
+    "MON/USDT:USDT",
+    "LUMIA/USDT:USDT",
+    "DOLO/USDT:USDT",
 ]
+
+
+# Per-symbol fixed TP% overrides for LIVE tests.
+# If a symbol is not listed here, we fall back to the global tp_fixed_pct.
+TP_FIXED_PCT_BY_SYMBOL: Dict[str, float] = {
+    "FOLKS/USDT:USDT": 1.1,
+    "NIGHT/USDT:USDT": 1.3,
+    "RAVE/USDT:USDT": 1.8,
+    "ZEC/USDT:USDT": 0.4,
+    "FARTCOIN/USDT:USDT": 0.4,
+    "LIGHT/USDT:USDT": 0.5,
+    "H/USDT:USDT": 1.5,
+    "PIPPIN/USDT:USDT": 0.6,
+    "MON/USDT:USDT": 0.5,
+    "LUMIA/USDT:USDT": 1.0,
+    "DOLO/USDT:USDT": 1.0,
+}
+
+
+def _tp_fixed_pct_for_symbol(symbol: str, default_tp_fixed_pct: float) -> float:
+    try:
+        v = TP_FIXED_PCT_BY_SYMBOL.get(str(symbol).strip())
+        if v is None:
+            return float(default_tp_fixed_pct)
+        v = float(v)
+        if v <= 0:
+            return float(default_tp_fixed_pct)
+        return v
+    except Exception:
+        return float(default_tp_fixed_pct)
 
 
 _TIMEFRAME_MS: Dict[str, int] = {
@@ -226,13 +325,26 @@ def _count_open_positions(exchange) -> Tuple[int, Dict[str, float]]:
 
 def _build_agresywna_entries_strategy(timeframe: str) -> KameleonStrategy:
     """Matches the entry logic used by backtest_agresywna_full.py."""
+
+    entry_threshold = _env_float("CZAJNIK2_ENTRY_THRESHOLD", CZAJNIK2_ENTRY_THRESHOLD_DEFAULT)
+    min_confidence = _env_float("CZAJNIK2_MIN_CONFIDENCE", CZAJNIK2_MIN_CONFIDENCE_DEFAULT)
+    strict_first_body_pct = _env_float("CZAJNIK2_STRICT_FIRST_BODY_PCT", CZAJNIK2_STRICT_FIRST_BODY_PCT_DEFAULT)
+    strict_second_body_pct = _env_float(
+        "CZAJNIK2_STRICT_SECOND_BODY_PCT_AFTER_DOJI",
+        CZAJNIK2_STRICT_SECOND_BODY_PCT_AFTER_DOJI_DEFAULT,
+    )
+    strict_confirm_real_candles = _env_bool(
+        "CZAJNIK2_STRICT_CONFIRM_REAL_CANDLES",
+        CZAJNIK2_STRICT_CONFIRM_REAL_CANDLES_DEFAULT,
+    )
+
     strategy = KameleonStrategy(
         timeframe=timeframe,
         trailing_stop_pct=0.5,
         risk_pct=1.0,
-        min_confidence=0.65,
+        min_confidence=float(min_confidence),
         atr_filter=False,
-        entry_threshold=0.3,
+        entry_threshold=float(entry_threshold),
         max_sl_pct=3.0,
         min_sl_pct=1.0,
         take_profit_pct=None,
@@ -249,8 +361,9 @@ def _build_agresywna_entries_strategy(timeframe: str) -> KameleonStrategy:
 
     # Strict entry timing: only 1st candle after correction (or 2nd if 1st was doji).
     strategy.strict_correction_entry = True
-    strategy.strict_first_body_pct = 20.0
-    strategy.strict_second_body_pct_after_doji = 30.0
+    strategy.strict_first_body_pct = float(strict_first_body_pct)
+    strategy.strict_second_body_pct_after_doji = float(strict_second_body_pct)
+    strategy.strict_confirm_real_candles = bool(strict_confirm_real_candles)
     return strategy
 
 
@@ -280,11 +393,11 @@ def run_loop(
     atr_period: int,
     sl_atr_mult: float,
     tp_atr_mult: float,
+    tp_fixed_pct: float,
     trailing_stop_pct: float,
+    max_closed_trades: int,
 ) -> None:
-    # User request (2025-12-22): fixed take-profit for czajnik2.
-    # Keep ATR-based SL as-is.
-    tp_fixed_pct: float = 0.5
+    # Fixed take-profit for czajnik2; ATR-based SL stays as-is.
     enable_live = str(os.getenv("ENABLE_LIVE_TRADING", "0")).strip() in {"1", "true", "True", "YES", "yes"}
 
     exchange = create_bybit_client()
@@ -303,6 +416,16 @@ def run_loop(
         f"ATR({atr_period}) SL={sl_atr_mult} | TP={tp_fixed_pct}% (fixed) | trailing={trailing_stop_pct}% (from start) | "
         f"mode={'LIVE' if enable_live else 'DRY_RUN'}"
     )
+
+    baseline_closed = 0
+    target_closed = 0
+    if enable_live and int(max_closed_trades) > 0:
+        baseline_closed = _count_closed_trades(strategy_name="czajnik2", mode="live")
+        target_closed = baseline_closed + int(max_closed_trades)
+        logger.warning(
+            f"[czajnik2] EXPERIMENT: will stop after {max_closed_trades} closed LIVE trades "
+            f"(baseline={baseline_closed} -> target={target_closed})"
+        )
 
     while True:
         try:
@@ -339,6 +462,21 @@ def run_loop(
                 if (qty_by_symbol.get(s) or 0.0) > 0:
                     czajnik2_open += 1
 
+            if enable_live and target_closed:
+                closed_now = _count_closed_trades(strategy_name="czajnik2", mode="live")
+                if closed_now >= target_closed:
+                    if czajnik2_open > 0:
+                        logger.warning(
+                            f"[czajnik2] EXPERIMENT: reached target closed trades ({closed_now}/{target_closed}) "
+                            f"but still have open positions ({czajnik2_open}). Waiting to finish..."
+                        )
+                        time.sleep(poll_seconds)
+                        continue
+                    logger.warning(
+                        f"[czajnik2] EXPERIMENT COMPLETE: closed trades {closed_now}/{target_closed}. Stopping loop."
+                    )
+                    return
+
             if global_open >= global_max_positions:
                 logger.warning(f"[czajnik2] global max open positions reached: {global_open}/{global_max_positions}")
                 time.sleep(poll_seconds)
@@ -349,6 +487,8 @@ def run_loop(
                 time.sleep(poll_seconds)
                 continue
 
+            # Compute margin once per loop iteration (original behavior).
+            # This means multiple entries inside the same tick use the same margin_usdt.
             snap = fetch_usdt_balance_snapshot() or {}
             free_usdt = float(snap.get("free") or 0.0)
             margin_usdt = max(0.0, free_usdt * float(margin_pct))
@@ -404,12 +544,14 @@ def run_loop(
 
                     side = "buy" if direction == "LONG" else "sell"
 
+                    tp_fixed_pct_eff = _tp_fixed_pct_for_symbol(symbol, tp_fixed_pct)
+
                     if direction == "LONG":
                         sl_price = entry_price - (atr * float(sl_atr_mult))
-                        tp_price = entry_price * (1.0 + (tp_fixed_pct / 100.0))
+                        tp_price = entry_price * (1.0 + (tp_fixed_pct_eff / 100.0))
                     else:
                         sl_price = entry_price + (atr * float(sl_atr_mult))
-                        tp_price = entry_price * (1.0 - (tp_fixed_pct / 100.0))
+                        tp_price = entry_price * (1.0 - (tp_fixed_pct_eff / 100.0))
 
                     sl_price = _price_to_precision(exchange, symbol, sl_price)
                     tp_price = _price_to_precision(exchange, symbol, tp_price)
@@ -445,8 +587,11 @@ def run_loop(
 
                     logger.info(
                         f"[czajnik2] signal {direction} | {symbol} | entry={entry_price:.6f} "
-                        f"ATR={atr:.6f} | SL={sl_price:.6f} TP={tp_price:.6f} ({tp_fixed_pct}%) | qty={qty} | margin={margin_usdt:.2f}"
+                        f"ATR={atr:.6f} | SL={sl_price:.6f} TP={tp_price:.6f} ({tp_fixed_pct_eff}%) | qty={qty} | margin={margin_usdt:.2f}"
                     )
+
+                    if tp_fixed_pct_eff != tp_fixed_pct:
+                        logger.info(f"[czajnik2] TP override: symbol={symbol} tp_fixed_pct={tp_fixed_pct_eff}% (default {tp_fixed_pct}%)")
 
                     send_order_from_plan(symbol, direction, trade_plan, dry_run=(not enable_live))
 
@@ -473,18 +618,31 @@ def main() -> None:
         help="Comma-separated CCXT symbols, e.g. BEAT/USDT:USDT,LIGHT/USDT:USDT",
     )
 
-    ap.add_argument("--max-positions", type=int, default=int(float(os.getenv("CZAJNIK2_MAX_OPEN_POSITIONS", "2"))))
+    ap.add_argument("--max-positions", type=int, default=int(float(os.getenv("CZAJNIK2_MAX_OPEN_POSITIONS", "3"))))
     ap.add_argument("--global-max-positions", type=int, default=int(float(os.getenv("GLOBAL_MAX_OPEN_POSITIONS", "4"))))
 
-    ap.add_argument("--margin-pct", type=float, default=float(os.getenv("CZAJNIK2_MARGIN_PCT", "0.25")))
+    ap.add_argument("--margin-pct", type=float, default=float(os.getenv("CZAJNIK2_MARGIN_PCT", "0.30")))
     ap.add_argument("--min-margin-usdt", type=float, default=float(os.getenv("CZAJNIK2_MIN_MARGIN_USDT", "2")))
     ap.add_argument("--leverage", type=int, default=int(float(os.getenv("CZAJNIK2_LEVERAGE", "5"))))
 
     ap.add_argument("--atr-period", type=int, default=int(float(os.getenv("CZAJNIK2_ATR_PERIOD", "14"))))
     ap.add_argument("--sl-atr-mult", type=float, default=float(os.getenv("CZAJNIK2_SL_ATR_MULT", "1.0")))
     ap.add_argument("--tp-atr-mult", type=float, default=float(os.getenv("CZAJNIK2_TP_ATR_MULT", "1.6")))
+    ap.add_argument(
+        "--tp-fixed-pct",
+        type=float,
+        default=float(os.getenv("CZAJNIK2_TP_FIXED_PCT", "2.0")),
+        help="Fixed TP percent (e.g. 2.0). Trailing is still active from start.",
+    )
 
     ap.add_argument("--trailing-stop-pct", type=float, default=float(os.getenv("CZAJNIK2_TRAILING_PCT", "0.2")))
+
+    ap.add_argument(
+        "--max-closed-trades",
+        type=int,
+        default=int(float(os.getenv("CZAJNIK2_MAX_CLOSED_TRADES", "0"))),
+        help="Stop after N closed LIVE trades (0 = unlimited).",
+    )
 
     args = ap.parse_args()
 
@@ -504,7 +662,9 @@ def main() -> None:
         atr_period=int(args.atr_period),
         sl_atr_mult=float(args.sl_atr_mult),
         tp_atr_mult=float(args.tp_atr_mult),
+        tp_fixed_pct=float(args.tp_fixed_pct),
         trailing_stop_pct=float(args.trailing_stop_pct),
+        max_closed_trades=int(args.max_closed_trades),
     )
 
 
